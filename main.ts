@@ -278,7 +278,9 @@ function addOrders(state: BotState, now: number, pending: Set<string>): OrderInp
     const w = watches.get(mint);
     if (!w) continue;
     const flow = flowOf(w, now);
-    if (flow.share < 0.65 || flow.buySol < 1.0) continue;
+    // Pyramid only into broad, one-sided flow: adding into thin flow was
+    // buying the top in every dev grade that tried it.
+    if (flow.share < 0.8 || flow.buySol < 2.0 || flow.buyers < 8) continue;
     const cap = Number(state.maxBuyLamports(mint)) / SOL;
     const stake = Math.min(CFG.addStake, cap, CFG.maxCoinCost - cost, CFG.maxExposure - exposure);
     if (stake < 0.02) continue;
@@ -321,6 +323,31 @@ function surgeCandidates(state: BotState, now: number, pending: Set<string>): Ca
       flow.share >= CFG.strongBuyShare &&
       flow.buyers >= CFG.strongBuyers;
     out.push({ mint, strong, score: flow.buySol * flow.share * Math.min(flow.buyers, 20) });
+  }
+  out.sort((a, b) => b.score - a.score);
+  return out;
+}
+
+// Second sleeve: a later, broad surge on a curve that already has depth.
+// This is the upside tail — most such entries bleed a little, a rare one
+// runs. It is kept much stricter than the early sleeve and sized small.
+function lateCandidates(state: BotState, now: number, pending: Set<string>): Candidate[] {
+  const out: Candidate[] = [];
+  for (const [mint, w] of watches) {
+    if (w.entered || w.createdSlot === null || pending.has(mint)) continue;
+    if (state.positions.has(mint)) continue;
+    const age = now - w.createdSlot;
+    if (age < 100 || age > 3000) continue;
+    if (now - w.lastTradeSlot > 40) continue;
+    const rq = realQuoteOf(state, mint);
+    if (rq < 6.0 || rq > 45.0) continue;
+    const price = priceOf(state, mint);
+    if (price <= 0 || w.createPrice <= 0 || price / w.createPrice < 1.7) continue;
+    const flow = flowOf(w, now);
+    if (flow.buySol < 4.0 || flow.share < 0.88 || flow.buyers < 12) continue;
+    if (flow.sellSol > 0.5) continue;
+    const strong = flow.buySol >= 7.0 && flow.share >= 0.92 && flow.buyers >= 18;
+    out.push({ mint, strong, score: flow.buySol * flow.share });
   }
   out.sort((a, b) => b.score - a.score);
   return out;
@@ -393,6 +420,14 @@ function entryOrders(state: BotState, now: number, pending: Set<string>): OrderI
     if (realized >= CFG.lockSoft && !cand.strong) continue;
     const want = cand.strong && realized < CFG.lockSoft ? CFG.stakeStrong : CFG.stake;
     if (buy(cand.mint, want, false)) opened += 1;
+  }
+
+  // Late-surge sleeve: at most one fresh position per batch.
+  if (slotsFree > 0 && realized < CFG.lockSoft) {
+    for (const cand of lateCandidates(state, now, pending)) {
+      if (orders.some((o) => o.mint === cand.mint)) continue;
+      if (buy(cand.mint, cand.strong ? 0.12 : 0.07, false)) break;
+    }
   }
 
   // Pacing sleeve: keep round trips ahead of the guardrail clock. The
