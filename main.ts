@@ -75,6 +75,7 @@ interface MintWatch {
 }
 
 interface PositionWatch {
+  seen: boolean; // the fill has landed and the account shows the position
   entrySlot: number;
   peakMult: number;
   banked: boolean;
@@ -197,9 +198,16 @@ function equitySol(state: BotState): number {
 
 // Sync our position bookkeeping with the account the harness reports.
 // A mint that vanished from positions counts as a finished round trip.
-function syncPositions(state: BotState): void {
-  for (const mint of [...held.keys()]) {
-    if (!state.positions.has(mint)) {
+function syncPositions(state: BotState, now: number): void {
+  for (const [mint, pw] of [...held]) {
+    if (state.positions.has(mint)) {
+      pw.seen = true;
+    } else if (!pw.seen && now - pw.entrySlot > 60) {
+      // The buy never landed (rejected or failed): free the mint again.
+      held.delete(mint);
+      const w = watches.get(mint);
+      if (w) w.entered = false;
+    } else if (pw.seen) {
       held.delete(mint);
       if (!closedMints.has(mint)) {
         closedMints.add(mint);
@@ -363,6 +371,7 @@ function entryOrders(state: BotState, now: number, pending: Set<string>): OrderI
     const w = watchFor(mint);
     w.entered = true;
     held.set(mint, {
+      seen: false,
       entrySlot: now,
       peakMult: 1,
       banked: false,
@@ -404,7 +413,7 @@ await runBot({
     const now = batch.slot;
     if (firstSlot === null) firstSlot = now;
     ingest(batch);
-    syncPositions(state);
+    syncPositions(state, now);
 
     const eq = equitySol(state);
     if (eq > equityPeak) equityPeak = eq;
