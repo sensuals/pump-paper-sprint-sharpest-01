@@ -15,15 +15,15 @@ const SOL = 1_000_000_000;
 // Tunable knobs. Sizes in SOL, windows in slots.
 const CFG = {
   // surge entry
-  maxAge: 4000, // only trade curves younger than this
-  minRealQuote: 2.0, // curve must already hold this much real SOL
-  maxRealQuote: 70.0, // past this the easy multiple is gone
+  maxAge: 10, // only trade curves younger than this
+  minRealQuote: 0.4, // curve must already hold this much real SOL
+  maxRealQuote: 2.5, // past this the easy multiple is gone
   flowWindow: 200, // slots of flow we judge
-  minBuyFlow: 1.5, // SOL of buys inside the window
-  minBuyShare: 0.72, // buys / (buys + sells) inside the window
-  minBuyers: 7, // distinct buyers inside the window
-  minPriceMult: 1.35, // price vs the create price
-  maxSellFlow: 0.8, // SOL of sells tolerated inside the window
+  minBuyFlow: 0.5, // SOL of buys inside the window
+  minBuyShare: 0.9, // buys / (buys + sells) inside the window
+  minBuyers: 1, // distinct buyers inside the window
+  minPriceMult: 1.02, // price vs the create price
+  maxSellFlow: 0.15, // SOL of sells tolerated inside the window
   stake: 0.12,
   stakeStrong: 0.25,
   strongBuyFlow: 4.0,
@@ -32,26 +32,26 @@ const CFG = {
   // adds / exposure
   addMult: 1.35, // add only when the position is up this much
   addStake: 0.15,
-  maxAdds: 4,
+  maxAdds: 0,
   addCooldown: 120,
   maxCoinCost: 0.9,
   maxExposure: 2.2,
   // exits
-  bankMult: 1.6, // sell bankFrac of the position here, once
-  bankFrac: 0.4,
-  trailArmMult: 1.5, // trailing stop arms once peak reaches this
-  trailFrac: 0.72, // sell all below peak * this
-  stopMult: 0.82, // hard stop vs average cost
-  maxHold: 900, // time stop when not winning
-  timeStopMult: 1.15,
-  staleSlots: 400, // no trades for this long: leave
+  bankMult: 1.3, // sell bankFrac of the position here, once
+  bankFrac: 0.6,
+  trailArmMult: 1.25, // trailing stop arms once peak reaches this
+  trailFrac: 0.85, // sell all below peak * this
+  stopMult: 0.94, // hard stop vs average cost
+  maxHold: 120, // time stop when not winning
+  timeStopMult: 1.04,
+  staleSlots: 120, // no trades for this long: leave
   // pacing sleeve (guardrail insurance, kept tiny)
-  paceStake: 0.03,
-  paceMinBuyShare: 0.6,
-  paceMinBuyers: 5,
-  paceTpMult: 1.12,
-  paceStopMult: 0.92,
-  paceMaxHold: 250,
+  paceStake: 0.02,
+  paceMinBuyShare: 0.8,
+  paceMinBuyers: 1,
+  paceTpMult: 1.1,
+  paceStopMult: 0.94,
+  paceMaxHold: 150,
   // account-level brakes
   lockSoft: 0.8, // realized PnL: only strong entries, base stake
   lockHard: 1.6, // realized PnL: no new entries at all
@@ -307,7 +307,7 @@ function surgeCandidates(state: BotState, now: number, pending: Set<string>): Ca
     if (w.entered || w.createdSlot === null || pending.has(mint)) continue;
     if (state.positions.has(mint)) continue;
     const age = now - w.createdSlot;
-    if (age < 5 || age > CFG.maxAge) continue;
+    if (age < 2 || age > CFG.maxAge) continue;
     if (now - w.lastTradeSlot > 60) continue;
     const rq = realQuoteOf(state, mint);
     if (rq < CFG.minRealQuote || rq > CFG.maxRealQuote) continue;
@@ -333,13 +333,15 @@ function pacingCandidate(state: BotState, now: number, pending: Set<string>): st
     if (w.entered || w.createdSlot === null || pending.has(mint)) continue;
     if (state.positions.has(mint)) continue;
     const age = now - w.createdSlot;
-    if (age < 5 || age > 2500) continue;
-    if (now - w.lastTradeSlot > 60) continue;
+    // Pacing buys use the same early-launch shape as surge entries, just
+    // relaxed: late crowd-chasing was the bleed in every dev grade.
+    if (age < 2 || age > 60) continue;
+    if (now - w.lastTradeSlot > 30) continue;
     const rq = realQuoteOf(state, mint);
-    if (rq < 1.0 || rq > CFG.maxRealQuote) continue;
+    if (rq < 0.3 || rq > 4.0) continue;
     const flow = flowOf(w, now);
     if (flow.share < CFG.paceMinBuyShare || flow.buyers < CFG.paceMinBuyers) continue;
-    if (flow.buySol < 0.5) continue;
+    if (flow.buySol < 0.4) continue;
     const score = flow.buySol * flow.share;
     if (score > bestScore) {
       bestScore = score;
